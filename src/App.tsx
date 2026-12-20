@@ -9,11 +9,13 @@ import type {
   FloorType,
   FurnitureItem,
   FurnitureType,
+  Language,
   MeetingSession,
   OfficeState,
   TaskItem,
   ToolMode,
 } from './types/game';
+import type { PlatformDatabase } from './types/auth';
 import { createInitialOfficeState, FURNITURE_CATALOG } from './data/presets';
 import {
   canPlaceFurniture,
@@ -24,6 +26,17 @@ import {
 } from './engine/pathfinding';
 import { getFurnitureSeatAnchors } from './engine3d/office3d';
 import { runCharacterAI, runMeetingSummaryAI, runMeetingTurnAI } from './services/gemini';
+import {
+  createNewCompanyInDB,
+  hireUserIntoCompany,
+  joinCompanyAsEmployee,
+  loadPlatformDB,
+  loginUserAccount,
+  registerUserAccount,
+  removeMemberFromCompany,
+  savePlatformDB,
+  sendGroupChatMessage,
+} from './services/authStore';
 import { soundEngine } from './services/sound';
 import { t } from './i18n/translations';
 import { TopBar } from './components/TopBar';
@@ -35,64 +48,85 @@ import { TaskModal } from './components/TaskModal';
 import { MeetingModal } from './components/MeetingModal';
 import { OutputsDrawer } from './components/OutputsDrawer';
 import { ApiSettingsModal } from './components/ApiSettingsModal';
-
-const STORAGE_KEY = 'mohamed_ai_corp_state_v1';
+import { AuthScreen } from './components/AuthScreen';
+import { GroupHubModal } from './components/GroupHubModal';
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function loadSavedState(): OfficeState {
+function hydrateOfficeState(raw: OfficeState): OfficeState {
   const fallback = createInitialOfficeState();
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<OfficeState>;
-    if (!parsed || !Array.isArray(parsed.characters) || !Array.isArray(parsed.furniture)) {
-      return fallback;
-    }
-    // Reset any stuck running tasks back to queued on reload
-    const cleanedTasks = (parsed.tasks ?? []).map((tk) =>
-      tk.status === 'running' ? { ...tk, status: 'queued' as const } : tk
-    );
-    const gridW = parsed.gridWidth ?? fallback.gridWidth;
-    const gridH = parsed.gridHeight ?? fallback.gridHeight;
-    const furnList = parsed.furniture;
-    const cleanedChars = parsed.characters.map((c) => {
-      const desk = c.deskId ? furnList.find((f) => f.id === c.deskId) : null;
-      const anchor = desk ? getFurnitureSeatAnchors(desk, gridW, gridH)[0] : null;
-      return {
-        ...c,
-        path: [],
-        state: anchor ? ('sitting' as const) : ('idle' as const),
-        seatFurnitureId: desk ? desk.id : null,
-        seatIndex: 0,
-        x: anchor ? anchor.tileX : c.x,
-        y: anchor ? anchor.tileY : c.y,
-        yaw: anchor ? anchor.yaw : c.yaw ?? 0,
-        currentTaskId: null,
-      };
-    });
-    const cleanedMeetings = (parsed.meetings ?? []).map((m) =>
-      m.status === 'running' ? { ...m, status: 'completed' as const } : m
-    );
+  const gridW = raw.gridWidth ?? fallback.gridWidth;
+  const gridH = raw.gridHeight ?? fallback.gridHeight;
+  const furnList = raw.furniture ?? fallback.furniture;
+  const cleanedTasks = (raw.tasks ?? []).map((tk) =>
+    tk.status === 'running' ? { ...tk, status: 'queued' as const } : tk
+  );
+  const cleanedChars = (raw.characters ?? []).map((c) => {
+    const desk = c.deskId ? furnList.find((f) => f.id === c.deskId) : null;
+    const anchor = desk ? getFurnitureSeatAnchors(desk, gridW, gridH)[0] : null;
     return {
-      ...fallback,
-      ...parsed,
-      settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
-      characters: cleanedChars,
-      tasks: cleanedTasks,
-      meetings: cleanedMeetings,
+      ...c,
+      path: [],
+      state: anchor ? ('sitting' as const) : ('idle' as const),
+      seatFurnitureId: desk ? desk.id : null,
+      seatIndex: 0,
+      x: anchor ? anchor.tileX : c.x,
+      y: anchor ? anchor.tileY : c.y,
+      yaw: anchor ? anchor.yaw : c.yaw ?? 0,
+      currentTaskId: null,
     };
-  } catch {
-    return fallback;
-  }
+  });
+  const cleanedMeetings = (raw.meetings ?? []).map((m) =>
+    m.status === 'running' ? { ...m, status: 'completed' as const } : m
+  );
+  return {
+    ...fallback,
+    ...raw,
+    settings: { ...fallback.settings, ...(raw.settings ?? {}) },
+    characters: cleanedChars,
+    tasks: cleanedTasks,
+    meetings: cleanedMeetings,
+  };
 }
 
 export default function App() {
-  const [state, setState] = useState<OfficeState>(loadSavedState);
+  const [platformDb, setPlatformDb] = useState<PlatformDatabase>(loadPlatformDB);
+  const [uiLang, setUiLang] = useState<Language>('ar');
+
+  const currentUser = useMemo(
+    () => platformDb.users.find((u) => u.id === platformDb.sessionUserId) ?? null,
+    [platformDb.users, platformDb.sessionUserId]
+  );
+
+  const activeCompany = useMemo(() => {
+    if (!currentUser) return null;
+    return (
+      platformDb.companies.find((c) => c.id === platformDb.activeCompanyId) ||
+      platformDb.companies.find((c) => c.members.some((m) => m.userId === currentUser.id)) ||
+      null
+    );
+  }, [platformDb.companies, platformDb.activeCompanyId, currentUser]);
+
+  const [state, setState] = useState<OfficeState>(() =>
+    activeCompany ? hydrateOfficeState(activeCompany.officeState) : createInitialOfficeState()
+  );
   const stateRef = useRef<OfficeState>(state);
   stateRef.current = state;
+
+  const activeCompanyIdRef = useRef<string | null>(activeCompany?.id ?? null);
+  const loadedCompanyIdRef = useRef<string | null>(activeCompany?.id ?? null);
+  activeCompanyIdRef.current = activeCompany?.id ?? null;
+
+  // Reload 3D office cleanly whenever user switches active company or logs in
+  useEffect(() => {
+    if (activeCompany && loadedCompanyIdRef.current !== activeCompany.id) {
+      loadedCompanyIdRef.current = activeCompany.id;
+      setState(hydrateOfficeState(activeCompany.officeState));
+      setSelectedCharacterId(null);
+    }
+  }, [activeCompany]);
 
   const particlesRef = useRef<FloatingParticle[]>([]);
   const activeTaskIdsRef = useRef<Set<string>>(new Set());
@@ -104,6 +138,7 @@ export default function App() {
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
 
   // Modals
+  const [showGroupHub, setShowGroupHub] = useState(false);
   const [showCharModal, setShowCharModal] = useState(false);
   const [editingCharacter, setEditingCharacter] = useState<Character | null>(null);
   const [showTaskModal, setShowTaskModal] = useState(false);
@@ -136,22 +171,46 @@ export default function App() {
 
   // Sync document dir & lang & sound
   useEffect(() => {
-    document.documentElement.lang = state.language;
-    document.documentElement.dir = state.language === 'ar' ? 'rtl' : 'ltr';
+    const activeLang = currentUser ? state.language : uiLang;
+    document.documentElement.lang = activeLang;
+    document.documentElement.dir = activeLang === 'ar' ? 'rtl' : 'ltr';
     soundEngine.enabled = state.soundEnabled;
-  }, [state.language, state.soundEnabled]);
+  }, [state.language, state.soundEnabled, uiLang, currentUser]);
 
-  // Debounced auto-save to localStorage
+  // Debounced auto-save of current company's 3D office into Platform DB
   useEffect(() => {
+    if (!currentUser || !activeCompanyIdRef.current) return;
+    const compId = activeCompanyIdRef.current;
     const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
-      } catch {
-        // Ignore quota errors
-      }
-    }, 600);
+      setPlatformDb((prev) => {
+        const next: PlatformDatabase = {
+          ...prev,
+          companies: prev.companies.map((c) =>
+            c.id === compId
+              ? {
+                  ...c,
+                  name: stateRef.current.companyName,
+                  motto: stateRef.current.companyMotto,
+                  officeState: stateRef.current,
+                }
+              : c
+          ),
+        };
+        savePlatformDB(next);
+        return next;
+      });
+    }, 650);
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [state, currentUser]);
+
+  // Sync across multiple open tabs
+  useEffect(() => {
+    const onStorage = () => {
+      setPlatformDb(loadPlatformDB());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   // Real-time office character movement & ambient life loop (runs smoothly on stateRef, updates React occasionally)
   useEffect(() => {
@@ -1034,7 +1093,126 @@ export default function App() {
     [state.characters, selectedCharacterId]
   );
 
+  // Auth & Group Hub Handlers
+  const handleLogin = async (email: string, password: string): Promise<string | null> => {
+    const res = await loginUserAccount(platformDb, email, password, uiLang);
+    if (!res.ok) return res.error;
+    soundEngine.playHire();
+    setPlatformDb(res.db);
+    const comp = res.db.companies.find((c) => c.id === res.companyId);
+    if (comp) {
+      loadedCompanyIdRef.current = comp.id;
+      setState(hydrateOfficeState(comp.officeState));
+    }
+    return null;
+  };
+
+  const handleRegister = async (payload: {
+    name: string;
+    email: string;
+    password: string;
+    defaultTitle: string;
+    defaultRoleId: CharacterRoleId;
+    avatar: CharacterAppearance;
+    companyName?: string;
+  }): Promise<string | null> => {
+    const res = await registerUserAccount(platformDb, payload, uiLang);
+    if (!res.ok) return res.error;
+    soundEngine.playHire();
+    setPlatformDb(res.db);
+    loadedCompanyIdRef.current = res.company.id;
+    setState(hydrateOfficeState(res.company.officeState));
+    return null;
+  };
+
+  const handleLogout = () => {
+    soundEngine.playClick();
+    const nextDb: PlatformDatabase = { ...platformDb, sessionUserId: null };
+    savePlatformDB(nextDb);
+    setPlatformDb(nextDb);
+    loadedCompanyIdRef.current = null;
+    setSelectedCharacterId(null);
+    setShowGroupHub(false);
+  };
+
+  const handleSwitchCompany = (companyId: string) => {
+    const target = platformDb.companies.find((c) => c.id === companyId);
+    if (!target) return;
+    soundEngine.playClick();
+    const nextDb: PlatformDatabase = { ...platformDb, activeCompanyId: companyId };
+    savePlatformDB(nextDb);
+    setPlatformDb(nextDb);
+    loadedCompanyIdRef.current = target.id;
+    setState(hydrateOfficeState(target.officeState));
+    setSelectedCharacterId(null);
+  };
+
+  const handleCreateCompany = (name: string, motto: string, isPublic: boolean) => {
+    if (!currentUser) return;
+    soundEngine.playHire();
+    const { db: nextDb, company } = createNewCompanyInDB(platformDb, currentUser, name, motto, isPublic);
+    setPlatformDb(nextDb);
+    loadedCompanyIdRef.current = company.id;
+    setState(hydrateOfficeState(company.officeState));
+    setSelectedCharacterId(null);
+  };
+
+  const handleJoinCompany = (codeOrId: string, jobTitle: string): string | null => {
+    if (!currentUser) return 'Not signed in';
+    const res = joinCompanyAsEmployee(platformDb, currentUser, codeOrId, jobTitle, state.language);
+    if (!res.ok) return res.error;
+    soundEngine.playHire();
+    setPlatformDb(res.db);
+    loadedCompanyIdRef.current = res.company.id;
+    setState(hydrateOfficeState(res.company.officeState));
+    setSelectedCharacterId(null);
+    return null;
+  };
+
+  const handleHireUser = (companyId: string, emailOrId: string, jobTitle: string): string | null => {
+    const res = hireUserIntoCompany(platformDb, companyId, emailOrId, jobTitle, state.language);
+    if (!res.ok) return res.error;
+    soundEngine.playHire();
+    setPlatformDb(res.db);
+    if (activeCompany?.id === companyId) {
+      setState(hydrateOfficeState(res.company.officeState));
+    }
+    return null;
+  };
+
+  const handleRemoveMember = (companyId: string, userId: string) => {
+    soundEngine.playDelete();
+    const nextDb = removeMemberFromCompany(platformDb, companyId, userId);
+    setPlatformDb(nextDb);
+    const updatedActive = nextDb.companies.find((c) => c.id === nextDb.activeCompanyId);
+    if (updatedActive) {
+      loadedCompanyIdRef.current = updatedActive.id;
+      setState(hydrateOfficeState(updatedActive.officeState));
+    }
+  };
+
+  const handleSendGroupChat = (companyId: string, text: string) => {
+    if (!currentUser) return;
+    soundEngine.playClick();
+    const nextDb = sendGroupChatMessage(platformDb, companyId, currentUser, text);
+    setPlatformDb(nextDb);
+  };
+
   const isDemoMode = state.settings.demoMode || !state.settings.apiKey.trim();
+
+  if (!currentUser || !activeCompany) {
+    return (
+      <AuthScreen
+        lang={uiLang}
+        registeredUsers={platformDb.users}
+        onToggleLanguage={() => setUiLang((l) => (l === 'ar' ? 'en' : 'ar'))}
+        onLogin={handleLogin}
+        onRegister={handleRegister}
+      />
+    );
+  }
+
+  const isCompanyOwner = activeCompany.ownerId === currentUser.id;
 
   return (
     <div className="w-screen h-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
@@ -1042,11 +1220,15 @@ export default function App() {
       <TopBar
         state={state}
         toolMode={toolMode}
+        currentUserName={currentUser.name}
+        isCompanyOwner={isCompanyOwner}
+        memberCount={activeCompany.members.length}
         onChangeMode={(m) => {
           soundEngine.playClick();
           setToolMode(m);
           if (m !== 'select') setSelectedCharacterId(null);
         }}
+        onOpenGroups={() => setShowGroupHub(true)}
         onOpenNewCharacter={() => {
           setEditingCharacter(null);
           setShowCharModal(true);
@@ -1061,10 +1243,13 @@ export default function App() {
           setShowOutputsDrawer(true);
         }}
         onOpenSettings={() => setShowSettingsModal(true)}
-        onToggleLanguage={() =>
-          setState((prev) => ({ ...prev, language: prev.language === 'ar' ? 'en' : 'ar' }))
-        }
+        onToggleLanguage={() => {
+          const next = state.language === 'ar' ? 'en' : 'ar';
+          setUiLang(next);
+          setState((prev) => ({ ...prev, language: next }));
+        }}
         onToggleSound={() => setState((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))}
+        onLogout={handleLogout}
       />
 
       {/* Demo Banner */}
@@ -1183,6 +1368,22 @@ export default function App() {
       </main>
 
       {/* Modals & Drawers */}
+      {showGroupHub && (
+        <GroupHubModal
+          lang={state.language}
+          db={platformDb}
+          currentUser={currentUser}
+          activeCompany={activeCompany}
+          onClose={() => setShowGroupHub(false)}
+          onSwitchCompany={handleSwitchCompany}
+          onCreateCompany={handleCreateCompany}
+          onJoinCompany={handleJoinCompany}
+          onHireUser={handleHireUser}
+          onRemoveMember={handleRemoveMember}
+          onSendChat={handleSendGroupChat}
+        />
+      )}
+
       {showCharModal && (
         <CharacterCreatorModal
           lang={state.language}

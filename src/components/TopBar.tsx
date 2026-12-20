@@ -1,11 +1,13 @@
 import React from 'react';
 import {
   Briefcase,
+  Building2,
   Coins,
   FileText,
   Globe,
   Hammer,
   KeyRound,
+  LogOut,
   MousePointer2,
   PaintBucket,
   Sparkles,
@@ -22,7 +24,11 @@ import { t } from '../i18n/translations';
 interface TopBarProps {
   state: OfficeState;
   toolMode: ToolMode;
+  currentUserName: string;
+  isCompanyOwner: boolean;
+  memberCount: number;
   onChangeMode: (mode: ToolMode) => void;
+  onOpenGroups: () => void;
   onOpenNewCharacter: () => void;
   onOpenNewTask: () => void;
   onOpenMeeting: () => void;
@@ -30,12 +36,17 @@ interface TopBarProps {
   onOpenSettings: () => void;
   onToggleLanguage: () => void;
   onToggleSound: () => void;
+  onLogout: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   state,
   toolMode,
+  currentUserName,
+  isCompanyOwner,
+  memberCount,
   onChangeMode,
+  onOpenGroups,
   onOpenNewCharacter,
   onOpenNewTask,
   onOpenMeeting,
@@ -43,6 +54,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenSettings,
   onToggleLanguage,
   onToggleSound,
+  onLogout,
 }) => {
   const lang: Language = state.language;
   const activeCount = state.tasks.filter((tk) => tk.status === 'running' || tk.status === 'queued').length;
@@ -134,6 +146,20 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Right: Actions */}
       <div className="flex items-center gap-1.5 flex-wrap">
         <button
+          onClick={onOpenGroups}
+          title={`${currentUserName} (${isCompanyOwner ? 'Owner' : 'Employee'})`}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-200 text-xs font-bold transition cursor-pointer"
+        >
+          <Building2 className="w-4 h-4 text-emerald-400" />
+          <span className="hidden md:inline">
+            {lang === 'ar' ? 'الشركات والجروب' : 'Groups'}
+          </span>
+          <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/30 text-[10px] font-extrabold">
+            {isCompanyOwner ? '👑' : '💼'} {memberCount}
+          </span>
+        </button>
+
+        <button
           onClick={onOpenNewCharacter}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow-md shadow-indigo-600/25 cursor-pointer"
         >
@@ -201,6 +227,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-300 hover:text-white transition cursor-pointer"
         >
           {state.soundEnabled ? <Volume2 className="w-4 h-4 text-sky-400" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
+        </button>
+
+        <button
+          onClick={onLogout}
+          title={lang === 'ar' ? `تسجيل خروج (${currentUserName})` : `Sign Out (${currentUserName})`}
+          className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 hover:text-white transition cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
         </button>
       </div>
     </header>
