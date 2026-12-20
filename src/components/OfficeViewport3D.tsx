@@ -24,6 +24,7 @@ import {
   CELL_SIZE,
   createCompanySignTexture,
   getFloorMaterial,
+  getFurnitureSeatAnchors,
   setDeskMonitorsActive,
   tileToWorld,
   worldToTile,
@@ -152,8 +153,8 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
     const st = stateRef.current;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#080d1a');
-    scene.fog = new THREE.Fog('#080d1a', 38, 72);
+    scene.background = new THREE.Color('#080f22');
+    scene.fog = new THREE.Fog('#0a1329', 46, 98);
 
     const camera = new THREE.PerspectiveCamera(
       44,
@@ -456,6 +457,8 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    const resizeObs = new ResizeObserver(onResize);
+    resizeObs.observe(container);
 
     // === 60FPS ANIMATION & SYNC LOOP ===
     let rafId = 0;
@@ -515,8 +518,19 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
           setDeskMonitorsActive(handle, workingDeskIds.has(item.id));
         }
         if (handle.holoMesh) {
-          handle.holoMesh.rotation.z = timeSec * 1.1;
-          handle.holoMesh.position.y = 1.04 + Math.sin(timeSec * 2.5) * 0.04;
+          handle.holoMesh.rotation.y = timeSec * 1.1;
+          handle.holoMesh.rotation.x = Math.sin(timeSec * 0.8) * 0.25;
+          handle.holoMesh.position.y = 1.24 + Math.sin(timeSec * 2.5) * 0.05;
+        }
+        if (handle.steamMeshes && handle.steamMeshes.length > 0) {
+          handle.steamMeshes.forEach((puff, idx) => {
+            const cycle = (timeSec * 0.75 + idx * 0.33) % 1;
+            puff.position.y = 1.54 + cycle * 0.48;
+            puff.position.x = -0.2 + Math.sin(timeSec * 2 + idx) * 0.06;
+            const s = 0.65 + cycle * 0.85;
+            puff.scale.set(s, s, s);
+            (puff.material as THREE.MeshBasicMaterial).opacity = (1 - cycle) * 0.4;
+          });
         }
         if (handle.ledMeshes.length > 0) {
           handle.ledMeshes.forEach((led, idx) => {
@@ -524,6 +538,14 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
             led.visible = on;
           });
         }
+      }
+
+      // Blink skyscraper rooftop aviation beacons!
+      if (env.beacons.length > 0) {
+        const beaconOn = Math.sin(timeSec * 2.8) > 0;
+        env.beacons.forEach((b, i) => {
+          b.visible = i % 2 === 0 ? beaconOn : !beaconOn;
+        });
       }
 
       // === DIRECT WASD / ARROW KEYS MOVEMENT ===
@@ -567,6 +589,7 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
               ctrlChar.y = nextY;
             }
             ctrlChar.path = [];
+            ctrlChar.seatFurnitureId = null;
             ctrlChar.yaw = Math.atan2(dir.x, dir.z);
             ctrlChar.state = 'walking';
             ctrlChar.manualControl = true;
@@ -609,22 +632,43 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
           charRigs.set(ch.id, rig);
         }
 
-        const wp = tileToWorld(ch.x, ch.y, cur.gridWidth, cur.gridHeight);
-        rig.root.position.set(wp.x, 0, wp.z);
-
-        // Smooth rotation yaw
+        const isMoving = ch.path.length > 0 || Boolean(ch.manualControl);
+        let wp = tileToWorld(ch.x, ch.y, cur.gridWidth, cur.gridHeight);
         let targetYaw = ch.yaw ?? 0;
-        if (ch.state === 'working' || ch.state === 'sitting') {
-          // Face monitor (-Z = Math.PI)
-          targetYaw = Math.PI;
+
+        // === EXACT CHAIR / SOFA / MEETING SEAT ANCHOR SNAPPING ===
+        // Guarantees characters NEVER sit in mid-air or beside a chair!
+        if (!isMoving && (ch.state === 'sitting' || ch.state === 'working' || ch.state === 'meeting')) {
+          const furnId =
+            ch.state === 'meeting'
+              ? cur.furniture.find((f) => f.type === 'meeting_table')?.id
+              : ch.seatFurnitureId || ch.deskId;
+          const seatFurn = furnId ? cur.furniture.find((f) => f.id === furnId) : null;
+          if (seatFurn) {
+            const anchors = getFurnitureSeatAnchors(seatFurn, cur.gridWidth, cur.gridHeight);
+            const anchor = anchors[(ch.seatIndex ?? 0) % Math.max(1, anchors.length)];
+            if (anchor) {
+              wp = { x: anchor.worldX, z: anchor.worldZ };
+              targetYaw = anchor.yaw;
+              // Keep tile coordinates smoothly synced with exact chair seat!
+              ch.x = anchor.tileX;
+              ch.y = anchor.tileY;
+              ch.yaw = anchor.yaw;
+            }
+          }
         }
+
+        // Smooth position lerp so sitting onto a chair looks crisp and natural
+        rig.root.position.x += (wp.x - rig.root.position.x) * Math.min(1, dt * 16);
+        rig.root.position.z += (wp.z - rig.root.position.z) * Math.min(1, dt * 16);
+        rig.root.position.y = 0;
+
         // Shortest angular interpolation
         let diff = targetYaw - rig.root.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         rig.root.rotation.y += diff * Math.min(1, dt * 12);
 
-        const isMoving = ch.path.length > 0 || Boolean(ch.manualControl);
         animateCharacterRig3D(
           rig,
           ch.state,
@@ -716,6 +760,7 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      resizeObs.disconnect();
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);

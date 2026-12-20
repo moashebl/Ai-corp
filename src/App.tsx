@@ -22,6 +22,7 @@ import {
   getAdjacentWalkableTiles,
   getDeskSeatTile,
 } from './engine/pathfinding';
+import { getFurnitureSeatAnchors } from './engine3d/office3d';
 import { runCharacterAI, runMeetingSummaryAI, runMeetingTurnAI } from './services/gemini';
 import { soundEngine } from './services/sound';
 import { t } from './i18n/translations';
@@ -54,12 +55,24 @@ function loadSavedState(): OfficeState {
     const cleanedTasks = (parsed.tasks ?? []).map((tk) =>
       tk.status === 'running' ? { ...tk, status: 'queued' as const } : tk
     );
-    const cleanedChars = parsed.characters.map((c) => ({
-      ...c,
-      path: [],
-      state: 'idle' as const,
-      currentTaskId: null,
-    }));
+    const gridW = parsed.gridWidth ?? fallback.gridWidth;
+    const gridH = parsed.gridHeight ?? fallback.gridHeight;
+    const furnList = parsed.furniture;
+    const cleanedChars = parsed.characters.map((c) => {
+      const desk = c.deskId ? furnList.find((f) => f.id === c.deskId) : null;
+      const anchor = desk ? getFurnitureSeatAnchors(desk, gridW, gridH)[0] : null;
+      return {
+        ...c,
+        path: [],
+        state: anchor ? ('sitting' as const) : ('idle' as const),
+        seatFurnitureId: desk ? desk.id : null,
+        seatIndex: 0,
+        x: anchor ? anchor.tileX : c.x,
+        y: anchor ? anchor.tileY : c.y,
+        yaw: anchor ? anchor.yaw : c.yaw ?? 0,
+        currentTaskId: null,
+      };
+    });
     const cleanedMeetings = (parsed.meetings ?? []).map((m) =>
       m.status === 'running' ? { ...m, status: 'completed' as const } : m
     );
@@ -183,18 +196,28 @@ export default function App() {
             ch.path.shift();
             if (ch.path.length === 0) {
               if (ch.state === 'walking') {
-                // If standing right at their desk seat, automatically sit down!
-                const myDesk = ch.deskId ? st.furniture.find((f) => f.id === ch.deskId) : null;
-                if (myDesk) {
-                  const seat = getDeskSeatTile(myDesk, st.gridWidth, st.gridHeight, st.furniture);
-                  if (Math.hypot(seat.x - ch.x, seat.y - ch.y) < 0.7) {
+                // If heading to a sittable furniture item (desk or sofa), snap right onto its chair/cushion!
+                const targetFurnId = ch.seatFurnitureId || ch.deskId;
+                const targetFurn = targetFurnId
+                  ? st.furniture.find((f) => f.id === targetFurnId)
+                  : null;
+                if (targetFurn) {
+                  const anchors = getFurnitureSeatAnchors(targetFurn, st.gridWidth, st.gridHeight);
+                  const anchor = anchors[(ch.seatIndex ?? 0) % Math.max(1, anchors.length)];
+                  if (anchor && Math.hypot(anchor.tileX - ch.x, anchor.tileY - ch.y) < 1.35) {
+                    ch.x = anchor.tileX;
+                    ch.y = anchor.tileY;
+                    ch.yaw = anchor.yaw;
+                    ch.seatFurnitureId = targetFurn.id;
                     ch.state = 'sitting';
-                    ch.idleUntil = nowMs + 8000 + Math.random() * 6000;
+                    ch.idleUntil = nowMs + 9000 + Math.random() * 6000;
                   } else {
+                    ch.seatFurnitureId = null;
                     ch.state = 'idle';
                     ch.idleUntil = nowMs + 6500 + Math.random() * 6000;
                   }
                 } else {
+                  ch.seatFurnitureId = null;
                   ch.state = 'idle';
                   ch.idleUntil = nowMs + 6500 + Math.random() * 6000;
                 }
@@ -216,10 +239,10 @@ export default function App() {
             ch.x += (dx / dist) * step;
             ch.y += (dy / dist) * step;
           }
-        } else if (ch.state === 'idle') {
-          // Ambient autonomous office life when idle
+        } else if (ch.state === 'idle' || ch.state === 'sitting') {
+          // Ambient autonomous office life when idle or sitting
           if (!ch.idleUntil) {
-            ch.idleUntil = nowMs + 4000 + Math.random() * 6000;
+            ch.idleUntil = nowMs + 6000 + Math.random() * 7000;
           } else if (nowMs > ch.idleUntil) {
             const roll = Math.random();
             const myDesk = ch.deskId ? st.furniture.find((f) => f.id === ch.deskId) : null;
@@ -228,6 +251,7 @@ export default function App() {
             if (ch.energy < 65 && coffeeItem) {
               const spots = getAdjacentWalkableTiles(coffeeItem, st.gridWidth, st.gridHeight, st.furniture);
               if (spots.length > 0) {
+                ch.seatFurnitureId = null;
                 ch.path = findPath(
                   { x: ch.x, y: ch.y },
                   spots[0],
@@ -237,20 +261,19 @@ export default function App() {
                 );
                 ch.state = 'coffee';
               }
-            } else if (myDesk && roll < 0.55) {
+            } else if (myDesk && ch.state !== 'sitting' && roll < 0.6) {
               const seat = getDeskSeatTile(myDesk, st.gridWidth, st.gridHeight, st.furniture);
-              if (Math.hypot(seat.x - ch.x, seat.y - ch.y) > 0.4) {
-                ch.path = findPath({ x: ch.x, y: ch.y }, seat, st.gridWidth, st.gridHeight, st.furniture);
-                ch.state = 'walking';
-              } else {
-                ch.idleUntil = nowMs + 5000 + Math.random() * 5000;
-              }
-            } else if (roll < 0.85) {
+              ch.seatFurnitureId = myDesk.id;
+              ch.seatIndex = 0;
+              ch.path = findPath({ x: ch.x, y: ch.y }, seat, st.gridWidth, st.gridHeight, st.furniture);
+              ch.state = 'walking';
+            } else if (roll < 0.35) {
               const dest = findRandomWalkableTile(st.gridWidth, st.gridHeight, st.furniture);
+              ch.seatFurnitureId = null;
               ch.path = findPath({ x: ch.x, y: ch.y }, dest, st.gridWidth, st.gridHeight, st.furniture);
               ch.state = 'walking';
             } else {
-              ch.idleUntil = nowMs + 5000;
+              ch.idleUntil = nowMs + 7000 + Math.random() * 5000;
             }
           }
         } else if (ch.state === 'celebrating') {
@@ -310,6 +333,8 @@ export default function App() {
             ? {
                 ...c,
                 path: pathToDesk,
+                seatFurnitureId: desk ? desk.id : null,
+                seatIndex: 0,
                 state: 'working',
                 currentTaskId: task.id,
                 speechBubble:
@@ -659,8 +684,9 @@ export default function App() {
           ? {
               ...c,
               path,
+              seatFurnitureId: null,
               state: 'walking',
-              idleUntil: Date.now() + 12000,
+              idleUntil: Date.now() + 14000,
             }
           : c
       ),
@@ -685,16 +711,39 @@ export default function App() {
               return {
                 ...c,
                 deskId: furn.id,
+                seatFurnitureId: furn.id,
+                seatIndex: 0,
                 path,
                 state: path.length > 0 ? 'walking' : 'sitting',
                 speechBubble: prev.language === 'ar' ? 'رايح لمكتبي 💻' : 'Heading to desk 💻',
                 speechExpiresAt: Date.now() + 2800,
-                idleUntil: Date.now() + 12000,
+                idleUntil: Date.now() + 14000,
               };
             }
             if (c.deskId === furn.id) return { ...c, deskId: null };
             return c;
           }),
+        }));
+      } else if (furn.type === 'sofa') {
+        const spots = getAdjacentWalkableTiles(furn, st.gridWidth, st.gridHeight, st.furniture);
+        const dest = spots[0] || { x: furn.x, y: furn.y + furn.h };
+        const path = findPath({ x: ch.x, y: ch.y }, dest, st.gridWidth, st.gridHeight, st.furniture);
+        setState((prev) => ({
+          ...prev,
+          characters: prev.characters.map((c) =>
+            c.id === charId
+              ? {
+                  ...c,
+                  seatFurnitureId: furn.id,
+                  seatIndex: 0,
+                  path,
+                  state: path.length > 0 ? 'walking' : 'sitting',
+                  speechBubble: prev.language === 'ar' ? 'استراحة شوية 🛋️' : 'Relaxing 🛋️',
+                  speechExpiresAt: Date.now() + 2800,
+                  idleUntil: Date.now() + 14000,
+                }
+              : c
+          ),
         }));
       } else if (furn.type === 'coffee') {
         handleSendCoffee(charId);
@@ -708,9 +757,10 @@ export default function App() {
             c.id === charId
               ? {
                   ...c,
+                  seatFurnitureId: null,
                   path,
                   state: 'walking',
-                  idleUntil: Date.now() + 12000,
+                  idleUntil: Date.now() + 14000,
                 }
               : c
           ),
@@ -823,6 +873,8 @@ export default function App() {
           return {
             ...c,
             path,
+            seatFurnitureId: table?.id ?? null,
+            seatIndex: pIdx,
             state: 'meeting',
             speechBubble: prev.language === 'ar' ? 'في اجتماع 🗣️' : 'Joining meeting 🗣️',
             speechExpiresAt: Date.now() + 8000,

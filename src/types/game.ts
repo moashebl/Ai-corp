@@ -95,6 +95,8 @@ export interface Character {
   isFounder: boolean;
   appearance: CharacterAppearance;
   deskId: string | null;
+  seatFurnitureId?: string | null;
+  seatIndex?: number;
   /** Floating tile coordinate */
   x: number;
   y: number;

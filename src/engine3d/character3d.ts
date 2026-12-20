@@ -56,6 +56,15 @@ export function buildCharacterRig3D(
   const whiteMat = mat('#f8fafc', 0.6, 0.02);
   const eyeColorMat = mat(appearance.eyeColor || '#111827', 0.15, 0.2);
 
+  // Subtle grounded contact shadow disc
+  const shadowDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.32, 20),
+    new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.24 })
+  );
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.y = 0.012;
+  root.add(shadowDisc);
+
   // Selection Ring on ground
   const selGeo = new THREE.RingGeometry(0.42, 0.52, 32);
   selGeo.rotateX(-Math.PI / 2);
@@ -119,35 +128,38 @@ export function buildCharacterRig3D(
   const rightLegBuild = buildLeg(1);
   bodyPivot.add(leftLegBuild.hip, rightLegBuild.hip);
 
-  // === PELVIS / BELT ===
-  const pelvisMesh = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.24), pantsMat);
+  // === PELVIS / BELT (smooth rounded hip block) ===
+  const pelvisMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.195, 0.16, 16), pantsMat);
+  pelvisMesh.scale.set(1.05, 1, 0.68);
   pelvisMesh.position.y = 0.72;
   pelvisMesh.castShadow = true;
   bodyPivot.add(pelvisMesh);
 
-  const beltMesh = new THREE.Mesh(new THREE.BoxGeometry(0.415, 0.045, 0.255), mat('#0f172a', 0.4, 0.3));
-  beltMesh.position.y = 0.78;
+  const beltMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.045, 16), mat('#0f172a', 0.4, 0.3));
+  beltMesh.scale.set(1.05, 1, 0.69);
+  beltMesh.position.y = 0.785;
   bodyPivot.add(beltMesh);
 
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.048, 0.02), mat('#fbbf24', 0.3, 0.8));
-  buckle.position.set(0, 0.78, 0.13);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.048, 0.022), mat('#fbbf24', 0.28, 0.85));
+  buckle.position.set(0, 0.785, 0.145);
   bodyPivot.add(buckle);
 
-  // === TORSO ===
+  // === TORSO (sculpted tapered rounded torso instead of square box!) ===
   const torso = new THREE.Group();
   torso.position.y = 0.8;
   bodyPivot.add(torso);
 
-  const chestMesh = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.48, 0.25), outfitMat);
+  const chestMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.195, 0.48, 18), outfitMat);
+  chestMesh.scale.set(1.06, 1, 0.68);
   chestMesh.position.y = 0.24;
   chestMesh.castShadow = true;
   chestMesh.receiveShadow = true;
   torso.add(chestMesh);
 
   // Rounded shoulders cap
-  const shoulderBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.26, 6, 12), outfitMat);
+  const shoulderBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.118, 0.28, 8, 14), outfitMat);
   shoulderBar.rotation.z = Math.PI / 2;
-  shoulderBar.position.y = 0.42;
+  shoulderBar.position.y = 0.43;
   shoulderBar.castShadow = true;
   torso.add(shoulderBar);
 
@@ -586,9 +598,10 @@ export function animateCharacterRig3D(
   if (isMoving) {
     rig.walkPhase += dt * 10.5;
     const swing = Math.sin(rig.walkPhase);
-    const bounce = Math.abs(Math.cos(rig.walkPhase)) * 0.065;
+    const bounce = Math.abs(Math.cos(rig.walkPhase)) * 0.06;
 
     rig.bodyPivot.position.y = lerp(rig.bodyPivot.position.y, bounce);
+    rig.bodyPivot.position.z = lerp(rig.bodyPivot.position.z, 0);
     rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.08);
     rig.torso.rotation.y = lerp(rig.torso.rotation.y, swing * 0.08);
 
@@ -607,44 +620,55 @@ export function animateCharacterRig3D(
 
     rig.headGroup.rotation.y = lerp(rig.headGroup.rotation.y, 0);
     rig.headGroup.rotation.x = lerp(rig.headGroup.rotation.x, 0);
-  } else if (state === 'working' || state === 'sitting') {
-    // Seated pose at desk with typing animation
-    rig.bodyPivot.position.y = lerp(rig.bodyPivot.position.y, -0.22);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, state === 'working' ? 0.14 : 0.05);
+  } else if (state === 'working' || state === 'sitting' || state === 'meeting') {
+    // Exact seated posture resting flush on top of chair seat cushion (y = 0.45)!
+    rig.bodyPivot.position.y = lerp(rig.bodyPivot.position.y, -0.19);
+    rig.bodyPivot.position.z = lerp(rig.bodyPivot.position.z, -0.04);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, state === 'working' ? 0.1 : 0.02);
     rig.torso.rotation.y = lerp(rig.torso.rotation.y, 0);
 
-    // Legs bent sitting in chair
-    rig.leftLeg.rotation.x = lerp(rig.leftLeg.rotation.x, -1.35);
-    rig.rightLeg.rotation.x = lerp(rig.rightLeg.rotation.x, -1.35);
-    rig.leftShin.rotation.x = lerp(rig.leftShin.rotation.x, 1.35);
-    rig.rightShin.rotation.x = lerp(rig.rightShin.rotation.x, 1.35);
+    // Thighs flat on seat cushion, shins hanging cleanly down to floor
+    rig.leftLeg.rotation.x = lerp(rig.leftLeg.rotation.x, -1.48);
+    rig.rightLeg.rotation.x = lerp(rig.rightLeg.rotation.x, -1.48);
+    rig.leftShin.rotation.x = lerp(rig.leftShin.rotation.x, 1.48);
+    rig.rightShin.rotation.x = lerp(rig.rightShin.rotation.x, 1.48);
 
     if (state === 'working') {
-      // Active typing animation!
-      const typeL = Math.sin(timeSec * 16) * 0.14;
-      const typeR = Math.cos(timeSec * 16 + 0.8) * 0.14;
-      rig.leftArm.rotation.x = lerp(rig.leftArm.rotation.x, -0.85 + typeL);
-      rig.rightArm.rotation.x = lerp(rig.rightArm.rotation.x, -0.85 + typeR);
+      // Active keyboard typing animation reaching right onto the desk!
+      const typeL = Math.sin(timeSec * 16) * 0.13;
+      const typeR = Math.cos(timeSec * 16 + 0.8) * 0.13;
+      rig.leftArm.rotation.x = lerp(rig.leftArm.rotation.x, -0.75 + typeL);
+      rig.rightArm.rotation.x = lerp(rig.rightArm.rotation.x, -0.75 + typeR);
       rig.leftArm.rotation.z = lerp(rig.leftArm.rotation.z, -0.14);
       rig.rightArm.rotation.z = lerp(rig.rightArm.rotation.z, 0.14);
-      rig.leftForearm.rotation.x = lerp(rig.leftForearm.rotation.x, -0.75 - typeL * 0.7);
-      rig.rightForearm.rotation.x = lerp(rig.rightForearm.rotation.x, -0.75 - typeR * 0.7);
-      // Glance between dual monitors
-      rig.headGroup.rotation.y = lerp(rig.headGroup.rotation.y, Math.sin(timeSec * 1.4) * 0.25);
+      rig.leftForearm.rotation.x = lerp(rig.leftForearm.rotation.x, -0.85 - typeL * 0.7);
+      rig.rightForearm.rotation.x = lerp(rig.rightForearm.rotation.x, -0.85 - typeR * 0.7);
+      rig.headGroup.rotation.y = lerp(rig.headGroup.rotation.y, Math.sin(timeSec * 1.4) * 0.22);
       rig.headGroup.rotation.x = lerp(rig.headGroup.rotation.x, 0.08);
+    } else if (state === 'meeting') {
+      const gesture = Math.sin(timeSec * 4.5) * 0.22;
+      rig.leftArm.rotation.x = lerp(rig.leftArm.rotation.x, -0.58 + gesture);
+      rig.rightArm.rotation.x = lerp(rig.rightArm.rotation.x, -0.62 - gesture);
+      rig.leftArm.rotation.z = lerp(rig.leftArm.rotation.z, 0.12);
+      rig.rightArm.rotation.z = lerp(rig.rightArm.rotation.z, -0.12);
+      rig.leftForearm.rotation.x = lerp(rig.leftForearm.rotation.x, -0.7);
+      rig.rightForearm.rotation.x = lerp(rig.rightForearm.rotation.x, -0.7);
+      rig.headGroup.rotation.y = lerp(rig.headGroup.rotation.y, Math.sin(timeSec * 1.5) * 0.25);
     } else {
-      rig.leftArm.rotation.x = lerp(rig.leftArm.rotation.x, -0.5);
-      rig.rightArm.rotation.x = lerp(rig.rightArm.rotation.x, -0.5);
+      // Relaxed seated posture with hands resting near keyboard / armrests
+      rig.leftArm.rotation.x = lerp(rig.leftArm.rotation.x, -0.48);
+      rig.rightArm.rotation.x = lerp(rig.rightArm.rotation.x, -0.48);
       rig.leftArm.rotation.z = lerp(rig.leftArm.rotation.z, 0.06);
       rig.rightArm.rotation.z = lerp(rig.rightArm.rotation.z, -0.06);
-      rig.leftForearm.rotation.x = lerp(rig.leftForearm.rotation.x, -0.5);
-      rig.rightForearm.rotation.x = lerp(rig.rightForearm.rotation.x, -0.5);
-      rig.headGroup.rotation.y = lerp(rig.headGroup.rotation.y, Math.sin(timeSec * 0.8) * 0.15);
+      rig.leftForearm.rotation.x = lerp(rig.leftForearm.rotation.x, -0.68);
+      rig.rightForearm.rotation.x = lerp(rig.rightForearm.rotation.x, -0.68);
+      rig.headGroup.rotation.y = lerp(rig.headGroup.rotation.y, Math.sin(timeSec * 0.8 + rig.blinkOffset) * 0.16);
+      rig.headGroup.rotation.x = lerp(rig.headGroup.rotation.x, 0.04);
     }
   } else if (state === 'celebrating') {
-    // Joyful jump & wave!
     const jump = Math.abs(Math.sin(timeSec * 7.5)) * 0.24;
     rig.bodyPivot.position.y = lerp(rig.bodyPivot.position.y, jump);
+    rig.bodyPivot.position.z = lerp(rig.bodyPivot.position.z, 0);
     rig.torso.rotation.x = lerp(rig.torso.rotation.x, -0.06);
     rig.leftLeg.rotation.x = lerp(rig.leftLeg.rotation.x, 0);
     rig.rightLeg.rotation.x = lerp(rig.rightLeg.rotation.x, 0);
@@ -656,26 +680,11 @@ export function animateCharacterRig3D(
     rig.rightArm.rotation.z = -0.35 - Math.sin(timeSec * 12) * 0.25;
     rig.leftForearm.rotation.x = lerp(rig.leftForearm.rotation.x, -0.2);
     rig.rightForearm.rotation.x = lerp(rig.rightForearm.rotation.x, -0.2);
-  } else if (state === 'meeting') {
-    // Expressive talking & hand gestures
-    const gesture = Math.sin(timeSec * 4.5) * 0.25;
-    rig.bodyPivot.position.y = lerp(rig.bodyPivot.position.y, Math.sin(timeSec * 2.2) * 0.015);
-    rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0.04);
-    rig.leftLeg.rotation.x = lerp(rig.leftLeg.rotation.x, 0);
-    rig.rightLeg.rotation.x = lerp(rig.rightLeg.rotation.x, 0);
-    rig.leftShin.rotation.x = lerp(rig.leftShin.rotation.x, 0);
-    rig.rightShin.rotation.x = lerp(rig.rightShin.rotation.x, 0);
-    rig.leftArm.rotation.x = lerp(rig.leftArm.rotation.x, -0.55 + gesture);
-    rig.rightArm.rotation.x = lerp(rig.rightArm.rotation.x, -0.65 - gesture);
-    rig.leftArm.rotation.z = lerp(rig.leftArm.rotation.z, 0.16);
-    rig.rightArm.rotation.z = lerp(rig.rightArm.rotation.z, -0.16);
-    rig.leftForearm.rotation.x = lerp(rig.leftForearm.rotation.x, -0.65);
-    rig.rightForearm.rotation.x = lerp(rig.rightForearm.rotation.x, -0.65);
-    rig.headGroup.rotation.y = lerp(rig.headGroup.rotation.y, Math.sin(timeSec * 1.6) * 0.25);
   } else {
     // Natural relaxed breathing idle
-    const breath = Math.sin(timeSec * 2.4 + rig.blinkOffset) * 0.016;
+    const breath = Math.sin(timeSec * 2.4 + rig.blinkOffset) * 0.015;
     rig.bodyPivot.position.y = lerp(rig.bodyPivot.position.y, breath);
+    rig.bodyPivot.position.z = lerp(rig.bodyPivot.position.z, 0);
     rig.torso.rotation.x = lerp(rig.torso.rotation.x, 0);
     rig.torso.rotation.y = lerp(rig.torso.rotation.y, 0);
     rig.leftLeg.rotation.x = lerp(rig.leftLeg.rotation.x, 0);
