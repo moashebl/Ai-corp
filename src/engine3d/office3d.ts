@@ -323,9 +323,9 @@ export function buildFurnitureMesh3D(
       group.add(mug);
     }
 
-    // Swivel Office Chair positioned in front of desk (+Z side)
+    // Swivel Office Chair aligned right with the character seat tile
     const chair = buildSwivelChair(isExec ? '#78350f' : '#1e293b', isExec);
-    chair.position.set(0, 0, d / 2 + 0.34);
+    chair.position.set(item.w >= 2 ? -CELL_SIZE * 0.5 : 0, 0, d / 2 + 0.55);
     group.add(chair);
   } else if (item.type === 'meeting_table') {
     const tableTop = new THREE.Mesh(

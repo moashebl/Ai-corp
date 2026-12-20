@@ -161,7 +161,7 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
       0.1,
       140
     );
-    camera.position.set(0, 17, 20);
+    camera.position.set(0, 19.5, 24.5);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -734,10 +734,10 @@ export const OfficeViewport3D: React.FC<OfficeViewport3DProps> = ({
     if (!cam || !ctrl) return;
     setFollowCam(false);
     if (preset === 'top') {
-      cam.position.set(0, 27, 4.5);
+      cam.position.set(0, 30, 5);
       ctrl.target.set(0, 0, 0);
     } else {
-      cam.position.set(0, 17, 20);
+      cam.position.set(0, 19.5, 24.5);
       ctrl.target.set(0, 0.5, 0.5);
     }
     ctrl.update();
