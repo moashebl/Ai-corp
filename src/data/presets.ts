@@ -1,5 +1,6 @@
 import type {
   AccessoryType,
+  BeardStyle,
   Character,
   CharacterRoleId,
   FloorType,
@@ -305,6 +306,26 @@ export const OUTFIT_STYLES: { id: OutfitStyle; nameAr: string; nameEn: string }[
   { id: 'tshirt', nameAr: 'تيشيرت', nameEn: 'T-Shirt' },
 ];
 
+export const PANTS_COLORS = [
+  '#1e293b',
+  '#0f172a',
+  '#1e3a5f',
+  '#334155',
+  '#44403c',
+  '#3f2718',
+  '#475569',
+  '#27272a',
+];
+
+export const EYE_COLORS = ['#111827', '#451a03', '#1d4ed8', '#15803d', '#0f766e', '#6d28d9'];
+
+export const BEARD_STYLES: { id: BeardStyle; nameAr: string; nameEn: string }[] = [
+  { id: 'none', nameAr: 'بدون لحية', nameEn: 'Clean Shaven' },
+  { id: 'stubble', nameAr: 'دقن خفيفة', nameEn: 'Light Stubble' },
+  { id: 'short', nameAr: 'لحية قصيرة', nameEn: 'Short Beard' },
+  { id: 'full', nameAr: 'لحية كاملة', nameEn: 'Full Beard' },
+];
+
 export const ACCESSORIES: { id: AccessoryType; nameAr: string; nameEn: string }[] = [
   { id: 'none', nameAr: 'بدون', nameEn: 'None' },
   { id: 'glasses', nameAr: 'نظارة طبية', nameEn: 'Glasses' },
@@ -419,8 +440,11 @@ export function createInitialOfficeState(): OfficeState {
         skinColor: '#e4a67b',
         hairStyle: 'short',
         hairColor: '#111827',
+        beardStyle: 'short',
+        eyeColor: '#451a03',
         outfitStyle: 'suit',
         outfitColor: '#1e293b',
+        pantsColor: '#0f172a',
         accentColor: '#f59e0b',
         accessory: 'crown',
       },

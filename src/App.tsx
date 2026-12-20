@@ -26,7 +26,7 @@ import { runCharacterAI, runMeetingSummaryAI, runMeetingTurnAI } from './service
 import { soundEngine } from './services/sound';
 import { t } from './i18n/translations';
 import { TopBar } from './components/TopBar';
-import { OfficeCanvas } from './components/OfficeCanvas';
+import { OfficeViewport3D } from './components/OfficeViewport3D';
 import { BuildToolbar } from './components/BuildToolbar';
 import { CharacterInspector } from './components/CharacterInspector';
 import { CharacterCreatorModal } from './components/CharacterCreatorModal';
@@ -173,6 +173,9 @@ export default function App() {
           } else {
             ch.facing = dy >= 0 ? 'down' : 'up';
           }
+          if (dist > 0.001) {
+            ch.yaw = Math.atan2(dx, dy);
+          }
 
           if (dist <= step) {
             ch.x = target.x;
@@ -180,8 +183,21 @@ export default function App() {
             ch.path.shift();
             if (ch.path.length === 0) {
               if (ch.state === 'walking') {
-                ch.state = 'idle';
-                ch.idleUntil = nowMs + 4500 + Math.random() * 5500;
+                // If standing right at their desk seat, automatically sit down!
+                const myDesk = ch.deskId ? st.furniture.find((f) => f.id === ch.deskId) : null;
+                if (myDesk) {
+                  const seat = getDeskSeatTile(myDesk, st.gridWidth, st.gridHeight, st.furniture);
+                  if (Math.hypot(seat.x - ch.x, seat.y - ch.y) < 0.7) {
+                    ch.state = 'sitting';
+                    ch.idleUntil = nowMs + 8000 + Math.random() * 6000;
+                  } else {
+                    ch.state = 'idle';
+                    ch.idleUntil = nowMs + 6500 + Math.random() * 6000;
+                  }
+                } else {
+                  ch.state = 'idle';
+                  ch.idleUntil = nowMs + 6500 + Math.random() * 6000;
+                }
               } else if (ch.state === 'coffee') {
                 ch.energy = Math.min(100, ch.energy + 25);
                 ch.speechBubble = st.language === 'ar' ? 'قهوة ممتازة! ☕' : 'Great coffee! ☕';
@@ -629,6 +645,92 @@ export default function App() {
     }));
   }, []);
 
+  const handleCommandMoveToTile = useCallback((charId: string, tx: number, ty: number) => {
+    const st = stateRef.current;
+    const ch = st.characters.find((c) => c.id === charId);
+    if (!ch || ch.state === 'working') return;
+    const path = findPath({ x: ch.x, y: ch.y }, { x: tx, y: ty }, st.gridWidth, st.gridHeight, st.furniture);
+    if (path.length === 0) return;
+    soundEngine.playClick();
+    setState((prev) => ({
+      ...prev,
+      characters: prev.characters.map((c) =>
+        c.id === charId
+          ? {
+              ...c,
+              path,
+              state: 'walking',
+              idleUntil: Date.now() + 12000,
+            }
+          : c
+      ),
+    }));
+  }, []);
+
+  const handleCommandInteractFurniture = useCallback(
+    (charId: string, furnitureId: string) => {
+      const st = stateRef.current;
+      const ch = st.characters.find((c) => c.id === charId);
+      const furn = st.furniture.find((f) => f.id === furnitureId);
+      if (!ch || !furn || ch.state === 'working') return;
+      soundEngine.playClick();
+
+      if (furn.type === 'desk' || furn.type === 'exec_desk') {
+        const seat = getDeskSeatTile(furn, st.gridWidth, st.gridHeight, st.furniture);
+        const path = findPath({ x: ch.x, y: ch.y }, seat, st.gridWidth, st.gridHeight, st.furniture);
+        setState((prev) => ({
+          ...prev,
+          characters: prev.characters.map((c) => {
+            if (c.id === charId) {
+              return {
+                ...c,
+                deskId: furn.id,
+                path,
+                state: path.length > 0 ? 'walking' : 'sitting',
+                speechBubble: prev.language === 'ar' ? 'رايح لمكتبي 💻' : 'Heading to desk 💻',
+                speechExpiresAt: Date.now() + 2800,
+                idleUntil: Date.now() + 12000,
+              };
+            }
+            if (c.deskId === furn.id) return { ...c, deskId: null };
+            return c;
+          }),
+        }));
+      } else if (furn.type === 'coffee') {
+        handleSendCoffee(charId);
+      } else {
+        const spots = getAdjacentWalkableTiles(furn, st.gridWidth, st.gridHeight, st.furniture);
+        if (spots.length === 0) return;
+        const path = findPath({ x: ch.x, y: ch.y }, spots[0], st.gridWidth, st.gridHeight, st.furniture);
+        setState((prev) => ({
+          ...prev,
+          characters: prev.characters.map((c) =>
+            c.id === charId
+              ? {
+                  ...c,
+                  path,
+                  state: 'walking',
+                  idleUntil: Date.now() + 12000,
+                }
+              : c
+          ),
+        }));
+      }
+    },
+    [handleSendCoffee]
+  );
+
+  const handleWalkToDesk = useCallback((charId: string) => {
+    const st = stateRef.current;
+    const ch = st.characters.find((c) => c.id === charId);
+    if (!ch) return;
+    const targetDesk =
+      (ch.deskId ? st.furniture.find((f) => f.id === ch.deskId) : null) ||
+      st.furniture.find((f) => f.type === 'desk' || f.type === 'exec_desk');
+    if (!targetDesk) return;
+    handleCommandInteractFurniture(charId, targetDesk.id);
+  }, [handleCommandInteractFurniture]);
+
   const handleChangeDesk = useCallback((charId: string, deskId: string | null) => {
     soundEngine.playClick();
     const st = stateRef.current;
@@ -938,9 +1040,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Interactive Office Stage */}
+      {/* Main Interactive 3D Office Stage */}
       <main className="relative flex-1 overflow-hidden">
-        <OfficeCanvas
+        <OfficeViewport3D
           stateRef={stateRef}
           particlesRef={particlesRef}
           selectedCharacterId={selectedCharacterId}
@@ -951,6 +1053,8 @@ export default function App() {
             if (id) soundEngine.playClick();
             setSelectedCharacterId(id);
           }}
+          onCommandMoveToTile={handleCommandMoveToTile}
+          onCommandInteractFurniture={handleCommandInteractFurniture}
           onPlaceFurniture={handlePlaceFurniture}
           onPaintFloor={handlePaintFloor}
           onDeleteFurnitureAt={handleDeleteFurnitureAt}
@@ -1016,6 +1120,7 @@ export default function App() {
             }}
             onDelete={handleDeleteCharacter}
             onSendCoffee={handleSendCoffee}
+            onWalkToDesk={handleWalkToDesk}
             onChangeDesk={handleChangeDesk}
             onOpenOutput={(taskId) => {
               setHighlightTaskId(taskId);

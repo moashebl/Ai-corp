@@ -44,12 +44,17 @@ export type AccessoryType =
   | 'crown'
   | 'mug';
 
+export type BeardStyle = 'none' | 'stubble' | 'short' | 'full';
+
 export interface CharacterAppearance {
   skinColor: string;
   hairStyle: HairStyle;
   hairColor: string;
+  beardStyle?: BeardStyle;
+  eyeColor?: string;
   outfitStyle: OutfitStyle;
   outfitColor: string;
+  pantsColor?: string;
   accentColor: string;
   accessory: AccessoryType;
   photoDataUrl?: string;
@@ -69,6 +74,7 @@ export type CharacterRoleId =
 export type CharacterState =
   | 'idle'
   | 'walking'
+  | 'sitting'
   | 'working'
   | 'meeting'
   | 'coffee'
@@ -92,6 +98,8 @@ export interface Character {
   /** Floating tile coordinate */
   x: number;
   y: number;
+  /** 3D Y-axis facing angle in radians */
+  yaw?: number;
   path: GridPoint[];
   facing: 'down' | 'up' | 'left' | 'right';
   state: CharacterState;
@@ -103,6 +111,7 @@ export interface Character {
   level: number;
   currentTaskId: string | null;
   idleUntil?: number;
+  manualControl?: boolean;
 }
 
 export type TaskStatus = 'queued' | 'running' | 'completed' | 'failed';

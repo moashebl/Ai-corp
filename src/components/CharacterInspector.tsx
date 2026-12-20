@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import {
   CheckCircle2,
   Coffee,
   Crown,
   Edit3,
+  Gamepad2,
   Laptop,
   Sparkles,
   Trash2,
@@ -11,7 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Character, FurnitureItem, Language, TaskItem } from '../types/game';
-import { drawCharacterSprite } from '../engine/renderer';
+import { CharacterPreview3D } from './CharacterPreview3D';
 import { t } from '../i18n/translations';
 
 interface CharacterInspectorProps {
@@ -25,6 +26,7 @@ interface CharacterInspectorProps {
   onEdit: (char: Character) => void;
   onDelete: (charId: string) => void;
   onSendCoffee: (charId: string) => void;
+  onWalkToDesk: (charId: string) => void;
   onChangeDesk: (charId: string, deskId: string | null) => void;
   onOpenOutput: (taskId: string) => void;
 }
@@ -40,25 +42,10 @@ export const CharacterInspector: React.FC<CharacterInspectorProps> = ({
   onEdit,
   onDelete,
   onSendCoffee,
+  onWalkToDesk,
   onChangeDesk,
   onOpenOutput,
 }) => {
-  const previewRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    const canvas = previewRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawCharacterSprite(ctx, canvas.width / 2, canvas.height / 2 + 12, character.appearance, {
-      scale: 1.75,
-      isFounder: character.isFounder,
-      isWorking: character.state === 'working',
-      time: Date.now(),
-    });
-  }, [character]);
-
   const charTasks = tasks
     .filter((tk) => tk.assigneeId === character.id)
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -67,6 +54,7 @@ export const CharacterInspector: React.FC<CharacterInspectorProps> = ({
   const statusMap: Record<Character['state'], { label: string; color: string }> = {
     idle: { label: t(lang, 'statusIdle'), color: 'bg-slate-700 text-slate-200' },
     walking: { label: t(lang, 'statusWalking'), color: 'bg-sky-500/20 text-sky-300' },
+    sitting: { label: t(lang, 'statusSitting'), color: 'bg-indigo-500/25 text-indigo-200' },
     working: { label: t(lang, 'statusWorking'), color: 'bg-emerald-500/20 text-emerald-300 animate-pulse' },
     meeting: { label: t(lang, 'statusMeeting'), color: 'bg-purple-500/20 text-purple-300' },
     coffee: { label: t(lang, 'statusCoffee'), color: 'bg-amber-500/20 text-amber-300' },
@@ -75,14 +63,19 @@ export const CharacterInspector: React.FC<CharacterInspectorProps> = ({
   };
 
   const st = statusMap[character.state];
-  const xpProgress = (character.xp % 100);
+  const xpProgress = character.xp % 100;
 
   return (
-    <aside className="absolute top-3 end-3 bottom-16 w-[320px] max-w-[92vw] bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl shadow-2xl z-20 flex flex-col overflow-hidden">
+    <aside className="absolute top-3 end-3 bottom-16 w-[325px] max-w-[92vw] bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-2xl shadow-2xl z-20 flex flex-col overflow-hidden">
       {/* Header */}
       <div className="p-3.5 border-b border-slate-800 bg-gradient-to-br from-slate-800/70 to-slate-900 flex items-start gap-3">
-        <div className="relative w-16 h-16 rounded-2xl bg-slate-950/90 border border-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
-          <canvas ref={previewRef} width={88} height={88} className="w-16 h-16" />
+        <div className="relative w-18 h-18 rounded-2xl bg-slate-950/90 border border-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
+          <CharacterPreview3D
+            appearance={character.appearance}
+            isFounder={character.isFounder}
+            size={72}
+            interactive={false}
+          />
           {character.isFounder && (
             <span className="absolute top-1 end-1 text-amber-400">
               <Crown className="w-3.5 h-3.5" />
@@ -113,7 +106,17 @@ export const CharacterInspector: React.FC<CharacterInspectorProps> = ({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+        {/* Direct Control Hint */}
+        <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-200 flex items-center gap-2">
+          <Gamepad2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>
+            {lang === 'ar'
+              ? 'اضغط أي مكان في الأرضية أو أي مكتب ليمشي له، أو حرّكه مباشرة بـ WASD / الأسهم!'
+              : 'Click any floor or desk to walk there, or move directly with WASD / Arrow keys!'}
+          </span>
+        </div>
+
         {/* Stats Bars */}
         <div className="grid grid-cols-3 gap-2">
           <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2 text-center">
@@ -154,20 +157,27 @@ export const CharacterInspector: React.FC<CharacterInspectorProps> = ({
         </button>
 
         {/* Secondary Actions */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             onClick={() => onEdit(character)}
-            className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 border border-slate-700 transition cursor-pointer"
+            className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex flex-col items-center justify-center gap-1 border border-slate-700 transition cursor-pointer"
           >
             <Edit3 className="w-3.5 h-3.5 text-sky-400" />
-            {t(lang, 'editCharacter')}
+            <span>{lang === 'ar' ? 'تعديل' : 'Edit'}</span>
+          </button>
+          <button
+            onClick={() => onWalkToDesk(character.id)}
+            className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex flex-col items-center justify-center gap-1 border border-slate-700 transition cursor-pointer"
+          >
+            <Laptop className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{t(lang, 'walkToDesk')}</span>
           </button>
           <button
             onClick={() => onSendCoffee(character.id)}
-            className="py-2 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 border border-slate-700 transition cursor-pointer"
+            className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex flex-col items-center justify-center gap-1 border border-slate-700 transition cursor-pointer"
           >
             <Coffee className="w-3.5 h-3.5 text-amber-400" />
-            {t(lang, 'sendCoffee')}
+            <span>{lang === 'ar' ? 'قهوة' : 'Coffee'}</span>
           </button>
         </div>
 
